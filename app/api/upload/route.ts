@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
       fileName: uniqueFilename,
       folder: '/cms-uploads',
       useUniqueFileName: false,
-      tags: ['cms', 'vidya-vridhi'],
+      tags: ['cms', 'vidya-vriddhi'],
     })
 
     return NextResponse.json({

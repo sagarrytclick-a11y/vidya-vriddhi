@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
       folder: '/career-resumes',
       useUniqueFileName: false,
       isPrivateFile: true,
-      tags: ['resume', 'career', 'vidya-vridhi'],
+      tags: ['resume', 'career', 'vidya-vriddhi'],
     })
 
     const application = await db.careerApplication.create({

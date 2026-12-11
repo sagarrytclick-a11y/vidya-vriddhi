@@ -1,0 +1,27 @@
+/**
+ * Cloudflare Workers configuration for the OpenNext build of this app.
+ *
+ * This file is committed so Workers Builds does not auto-generate a config
+ * from package.json. The Worker name and the WORKER_SELF_REFERENCE service
+ * must both match the actual Cloudflare Worker name: "vidya-vriddhi".
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vidya-vriddhi",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "vidya-vriddhi"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
