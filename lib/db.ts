@@ -7,36 +7,56 @@ type HyperdriveBinding = {
   connectionString: string;
 };
 
-const globalForPrisma = globalThis as unknown as {
+/**
+ * Node.js runtime cache (`next dev`, `next build`, seed scripts).
+ *
+ * This is safe outside Workers because Node allows sockets to be reused across
+ * requests. It must never be used inside a Cloudflare Worker: Workers reject
+ * I/O performed on behalf of a previous request.
+ */
+const globalForNode = globalThis as unknown as {
   prisma: PrismaClient | undefined;
-  pgPool: Pool | undefined;
   pgPoolConnectionString: string | undefined;
 };
 
 /**
- * Resolve the database connection string for the current runtime.
+ * Workers: one Prisma client (and its pg pool) per request.
  *
- * - On Cloudflare Workers (OpenNext) the Worker talks to Supabase through the
- *   HYPERDRIVE binding. Hyperdrive handles the upstream connection pooling, so
- *   we only need its connection string.
- * - Everywhere else (`next dev`, `prisma` CLI, seed scripts, CI builds) fall
- *   back to the local DATABASE_URL.
+ * Cloudflare Workers do not allow a socket created for one request to be used
+ * by another request. Hyperdrive already does the real connection pooling on
+ * the edge, so creating a client per request is both fast and the recommended
+ * pattern. Entries are weakly held and GC'd once the request is over.
  */
-const resolveConnectionString = (): string => {
+const requestScopedClients = new WeakMap<object, PrismaClient>();
+
+/**
+ * Returns the connection string and, when running on Cloudflare, the
+ * per-request key the client should be scoped to.
+ */
+const resolveConnection = (): {
+  connectionString: string;
+  scope?: object;
+} => {
   try {
-    const { env } = getCloudflareContext();
+    const { env, ctx } = getCloudflareContext();
     const hyperdrive = (
       env as typeof env & { HYPERDRIVE?: HyperdriveBinding }
     ).HYPERDRIVE;
 
     if (hyperdrive?.connectionString) {
-      return hyperdrive.connectionString;
+      return { connectionString: hyperdrive.connectionString, scope: ctx };
+    }
+
+    // Cloudflare context exists (e.g. local preview without the binding) but
+    // there is no Hyperdrive binding: fall back to DATABASE_URL, still scoped
+    // per request so sockets are never reused across requests.
+    const fallback = process.env.DATABASE_URL;
+    if (fallback) {
+      return { connectionString: fallback, scope: ctx };
     }
   } catch {
-    // getCloudflareContext() throws when there is no Cloudflare request
-    // context (e.g. `next dev` without initOpenNextCloudflareForDev, or when
-    // running Prisma scripts directly). Falling through to DATABASE_URL is
-    // exactly what we want in those cases.
+    // No Cloudflare request context (next dev, Prisma CLI, seed scripts,
+    // static generation during next build). Use the Node.js path below.
   }
 
   const connectionString = process.env.DATABASE_URL;
@@ -46,24 +66,24 @@ const resolveConnectionString = (): string => {
     );
   }
 
-  return connectionString;
+  return { connectionString };
 };
 
 /**
- * Create the pg pool.
+ * Create a pg pool for a single request.
  *
  * `PrismaPg` does not cache prepared statements unless `statementNameGenerator`
  * is supplied, so queries use unnamed statements and stay compatible with
  * PgBouncer-style transaction pooling (Supabase pooler / Hyperdrive).
  *
- * The pool is intentionally small: Hyperdrive already keeps a pool of upstream
- * connections, and each Worker isolate only handles a few concurrent queries.
+ * The pool is kept small: a single request only runs a handful of concurrent
+ * queries, and Hyperdrive maintains the real pool of upstream connections.
  */
 const createPool = (connectionString: string): Pool => {
   const pool = new Pool({
     connectionString,
     max: 5,
-    idleTimeoutMillis: 5000,
+    idleTimeoutMillis: 1000,
     connectionTimeoutMillis: 10000,
     maxUses: 7500,
     allowExitOnIdle: true,
@@ -77,16 +97,7 @@ const createPool = (connectionString: string): Pool => {
 };
 
 const createPrismaClient = (connectionString: string): PrismaClient => {
-  let pool = globalForPrisma.pgPool;
-
-  // Reuse the pool across hot reloads and warm Worker isolates. Only rebuild it
-  // if the connection target actually changed (e.g. reconnecting after a
-  // Hyperdrive/credentials update) so we don't leak sockets.
-  if (!pool || globalForPrisma.pgPoolConnectionString !== connectionString) {
-    pool = createPool(connectionString);
-    globalForPrisma.pgPool = pool;
-    globalForPrisma.pgPoolConnectionString = connectionString;
-  }
+  const pool = createPool(connectionString);
 
   // Type cast required due to @prisma/adapter-pg having a different @types/pg
   // version than the project's pg package.
@@ -100,22 +111,40 @@ const createPrismaClient = (connectionString: string): PrismaClient => {
   });
 };
 
-/**
- * Lazily create the Prisma client on first use.
- *
- * Initialisation must happen inside a request: on Workers the Hyperdrive
- * binding is only available from the Cloudflare context, which does not exist
- * while the Worker module is being evaluated at startup. The Proxy keeps the
- * existing `db.model.method()` call sites unchanged while deferring creation.
- */
 const getPrismaClient = (): PrismaClient => {
-  if (!globalForPrisma.prisma) {
-    globalForPrisma.prisma = createPrismaClient(resolveConnectionString());
+  const { connectionString, scope } = resolveConnection();
+
+  if (scope) {
+    let client = requestScopedClients.get(scope);
+
+    if (!client) {
+      client = createPrismaClient(connectionString);
+      requestScopedClients.set(scope, client);
+    }
+
+    return client;
   }
 
-  return globalForPrisma.prisma;
+  // Node.js: reuse one client across hot reloads and invocations.
+  if (
+    !globalForNode.prisma ||
+    globalForNode.pgPoolConnectionString !== connectionString
+  ) {
+    globalForNode.prisma = createPrismaClient(connectionString);
+    globalForNode.pgPoolConnectionString = connectionString;
+  }
+
+  return globalForNode.prisma;
 };
 
+/**
+ * Lazily resolve the Prisma client on first use.
+ *
+ * Initialisation must happen inside a request: on Workers the Hyperdrive
+ * binding only exists in the Cloudflare request context, which is not
+ * available at module evaluation time. The Proxy keeps the existing
+ * `db.model.method()` call sites unchanged.
+ */
 export const db: PrismaClient = new Proxy({} as PrismaClient, {
   get(_target, property) {
     const client = getPrismaClient();

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { ShareButton } from '@/components/blog/ShareButton'
+import { cache } from 'react'
 import { db } from '@/lib/db'
 import { ArticleJsonLd } from '@/components/seo/json-ld'
 import { stripForMeta } from '@/lib/seo'
@@ -32,6 +33,12 @@ type RelatedBlog = {
 }
 
 export const revalidate = 3600
+
+// Called by both `generateMetadata` and the page; memoise per request so the
+// article is fetched once.
+const getBlogBySlug = cache(async (slug: string) => {
+  return db.blog.findFirst({ where: { slug, active: true } })
+})
 
 const formatDate = (date: Date) =>
   new Intl.DateTimeFormat('en-IN', {
@@ -124,7 +131,7 @@ function RelatedBlogCard({ blog }: { blog: RelatedBlog }) {
 
 export async function generateMetadata({ params }: BlogPageProps): Promise<Metadata> {
   const { slug } = await params
-  const blog = await db.blog.findFirst({ where: { slug, active: true } })
+  const blog = await getBlogBySlug(slug)
 
   if (!blog) return { title: 'Blog Not Found' }
 
@@ -158,12 +165,7 @@ export async function generateMetadata({ params }: BlogPageProps): Promise<Metad
 
 export default async function BlogPage({ params }: BlogPageProps) {
   const { slug } = await params
-  const blog = await db.blog.findFirst({
-    where: {
-      slug,
-      active: true,
-    },
-  })
+  const blog = await getBlogBySlug(slug)
 
   if (!blog) {
     notFound()

@@ -1,7 +1,11 @@
+import { cache } from 'react'
 import { db } from '@/lib/db'
 import { unstable_cache } from 'next/cache'
 
-export const getCollegeBySlug = async (slug: string) => {
+// `cache` dedupes the call within a single request: the college page renders
+// the hero, content, sidebar and metadata separately, and all of them need the
+// same college. Without it the Worker runs the same query 4-5 times.
+export const getCollegeBySlug = cache(async (slug: string) => {
   return unstable_cache(
     async () => {
       return db.college.findUnique({
@@ -50,9 +54,9 @@ export const getCollegeBySlug = async (slug: string) => {
     ['college-detail', slug],
     { revalidate: 3600 }
   )()
-}
+})
 
-export const getRelatedColleges = async (countryId: string, collegeId: string) => {
+export const getRelatedColleges = cache(async (countryId: string, collegeId: string) => {
   return unstable_cache(
     async () => {
       return db.college.findMany({
@@ -73,7 +77,7 @@ export const getRelatedColleges = async (countryId: string, collegeId: string) =
     ['related-colleges', countryId, collegeId],
     { revalidate: 3600 }
   )()
-}
+})
 
 const colorMap: Record<string, { bg: string; text: string; ring: string }> = {
   blue: { bg: 'bg-blue-100', text: 'text-blue-600', ring: 'ring-blue-200' },

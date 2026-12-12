@@ -2,6 +2,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
+import { cache } from 'react'
 import { ArrowLeft, Calendar, Newspaper } from 'lucide-react'
 import { db } from '@/lib/db'
 import { ArticleJsonLd } from '@/components/seo/json-ld'
@@ -14,9 +15,15 @@ interface NewsPageProps {
 
 export const revalidate = 3600
 
+// Called by both `generateMetadata` and the page; memoise per request so the
+// article is fetched once.
+const getNewsBySlug = cache(async (slug: string) => {
+  return db.news.findFirst({ where: { slug, active: true } })
+})
+
 export async function generateMetadata({ params }: NewsPageProps): Promise<Metadata> {
   const { slug } = await params
-  const item = await db.news.findFirst({ where: { slug, active: true } })
+  const item = await getNewsBySlug(slug)
   if (!item) return { title: 'News Not Found' }
 
   const description = stripForMeta(item.content) || 'Latest education news and updates from VidyaVriddhi.'
@@ -44,9 +51,7 @@ export async function generateMetadata({ params }: NewsPageProps): Promise<Metad
 export default async function NewsSlugPage({ params }: NewsPageProps) {
   const { slug } = await params
 
-  const newsItem = await db.news.findFirst({
-    where: { slug, active: true },
-  })
+  const newsItem = await getNewsBySlug(slug)
 
   if (!newsItem) notFound()
 
