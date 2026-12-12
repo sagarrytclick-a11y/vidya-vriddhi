@@ -21,6 +21,15 @@
       "service": "vidya-vriddhi"
     }
   ],
+  // Supabase PostgreSQL (ap-south-1) is reached through Cloudflare Hyperdrive.
+  // `lib/db.ts` prefers `env.HYPERDRIVE.connectionString` and falls back to
+  // DATABASE_URL outside the Workers runtime.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "f0c006ea7ff049ba9bd81c90d4af8417"
+    }
+  ],
   "observability": {
     "enabled": true
   }
