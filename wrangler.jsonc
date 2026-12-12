@@ -24,10 +24,18 @@
   // Supabase PostgreSQL (ap-south-1) is reached through Cloudflare Hyperdrive.
   // `lib/db.ts` prefers `env.HYPERDRIVE.connectionString` and falls back to
   // DATABASE_URL outside the Workers runtime.
+  //
+  // `localConnectionString` is only used when Wrangler emulates Hyperdrive
+  // locally (e.g. `wrangler dev`, or the platform-proxy step of
+  // `opennextjs-cloudflare deploy` on Workers Builds). Wrangler refuses to
+  // start without one. It is a placeholder, not a real database: set
+  // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE (or add it to
+  // `.dev.vars`) to point local development at a real database.
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "f0c006ea7ff049ba9bd81c90d4af8417"
+      "id": "f0c006ea7ff049ba9bd81c90d4af8417",
+      "localConnectionString": "postgresql://postgres:postgres@hyperdrive.invalid:5432/postgres"
     }
   ],
   "observability": {
