@@ -70,22 +70,29 @@ const resolveConnection = (): {
 };
 
 /**
- * Create a pg pool for a single request.
+ * Create a pg pool.
+ *
+ * In a Worker (`requestScoped`), each client is used for a single query or
+ * transaction and then closed (`maxUses: 1`). Workers bind a socket to the
+ * request that opened it, and idle sockets from a finished request are never
+ * reused by the runtime, so keeping them pooled would leak Hyperdrive origin
+ * connections until the isolate is evicted. Hyperdrive does the real pooling,
+ * so reconnecting per query is cheap.
+ *
+ * Outside Workers the pool is reused normally, which keeps seeding and local
+ * development fast.
  *
  * `PrismaPg` does not cache prepared statements unless `statementNameGenerator`
  * is supplied, so queries use unnamed statements and stay compatible with
  * PgBouncer-style transaction pooling (Supabase pooler / Hyperdrive).
- *
- * The pool is kept small: a single request only runs a handful of concurrent
- * queries, and Hyperdrive maintains the real pool of upstream connections.
  */
-const createPool = (connectionString: string): Pool => {
+const createPool = (connectionString: string, requestScoped: boolean): Pool => {
   const pool = new Pool({
     connectionString,
     max: 5,
     idleTimeoutMillis: 1000,
     connectionTimeoutMillis: 10000,
-    maxUses: 7500,
+    maxUses: requestScoped ? 1 : 7500,
     allowExitOnIdle: true,
   });
 
@@ -96,8 +103,11 @@ const createPool = (connectionString: string): Pool => {
   return pool;
 };
 
-const createPrismaClient = (connectionString: string): PrismaClient => {
-  const pool = createPool(connectionString);
+const createPrismaClient = (
+  connectionString: string,
+  requestScoped: boolean,
+): PrismaClient => {
+  const pool = createPool(connectionString, requestScoped);
 
   // Type cast required due to @prisma/adapter-pg having a different @types/pg
   // version than the project's pg package.
@@ -118,7 +128,7 @@ const getPrismaClient = (): PrismaClient => {
     let client = requestScopedClients.get(scope);
 
     if (!client) {
-      client = createPrismaClient(connectionString);
+      client = createPrismaClient(connectionString, true);
       requestScopedClients.set(scope, client);
     }
 
@@ -130,7 +140,7 @@ const getPrismaClient = (): PrismaClient => {
     !globalForNode.prisma ||
     globalForNode.pgPoolConnectionString !== connectionString
   ) {
-    globalForNode.prisma = createPrismaClient(connectionString);
+    globalForNode.prisma = createPrismaClient(connectionString, false);
     globalForNode.pgPoolConnectionString = connectionString;
   }
 
